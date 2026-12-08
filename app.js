@@ -1,0 +1,414 @@
+/* Interfaz del seguimiento GDAI (una ficha). Lógica de datos en datos.js, guías en catalogo.js. */
+
+const CAT = Datos.CAT;
+const FICHA = CONFIG.FICHA;
+const CLAVE_LOCAL = 'gdai_seguimiento_' + FICHA;   // los dos sitios comparten dominio: una clave por ficha
+const CLAVE_EXCL = 'gdai_excluidos_v1';            // solo en el navegador del instructor
+const GUIAS = Datos.guiasDe('todas');
+const COMPETENCIAS = competenciasDe(GUIAS);
+const FASES = Array.from(new Set(GUIAS.map(g => CAT.guias[g].fase)));
+
+const E = { guia: 'todas', fase: 'todas', crudo: {}, f: Datos.armarFicha() };
+const historial = [];
+let modalActual = null;
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pc = v => v === null ? '—' : v + '%';
+const color = v => v === null ? 'var(--text-faint)' : v === 100 ? 'var(--good)' : v >= 75 ? 'var(--warn)' : 'var(--bad)';
+const iconos = () => { if (window.lucide) window.lucide.createIcons(); };
+const hayDatos = () => E.f.hayZ || E.f.hayS;
+const iniciales = n => { const p = n.split(' ').filter(Boolean); return ((p[0] || '')[0] || '') + ((p.length > 2 ? p[2] : p[1] || '')[0] || ''); };
+const guiasVista = () => Datos.guiasDe(E.guia);
+
+function competenciasDe(guias) {
+  const out = [];
+  guias.forEach(g => CAT.guias[g].competencias.forEach(c => { if (!out.includes(c)) out.push(c); }));
+  return out;
+}
+const guiasDeComp = (c, guias) => guias.filter(g => CAT.guias[g].competencias.includes(c));
+const etiquetaGuias = gs => gs.length === 1 ? 'Guía ' + gs[0] : 'Guías ' + gs.slice(0, -1).join(', ') + ' y ' + gs[gs.length - 1];
+const evCorta = e => { const p = Datos.partes(e); return `G${p.guia} AA${p.aa}-EV${String(p.ev).padStart(2, '0')}`; };
+const aprobadosRap = r => E.f.aprendices.filter(a => a.rap[r] === 'APROBADO').length;
+
+/* ---------------- Carga y guardado ---------------- */
+function recalcular() {
+  E.f = Datos.armarFicha(E.crudo.zajuna, E.crudo.sofia);
+  E.f.actualizado = E.crudo.actualizado || {};
+}
+function guardarLocal() { try { localStorage.setItem(CLAVE_LOCAL, JSON.stringify(E.crudo)); } catch (e) { /* sin espacio */ } }
+function leerLocal() { try { E.crudo = JSON.parse(localStorage.getItem(CLAVE_LOCAL)) || {}; } catch (e) { E.crudo = {}; } }
+
+async function sincronizar() {
+  try {
+    const d = await (await fetch(CONFIG.SCRIPT_URL)).json();
+    if (!d || !d.fichas || !d.fichas[FICHA]) throw new Error('respuesta sin datos');
+    E.crudo = d.fichas[FICHA]; guardarLocal(); recalcular(); pintar();
+    return true;
+  } catch (e) {
+    $('avisoDatos').textContent = hayDatos()
+      ? 'Sin conexión con la hoja de Google: se muestran los últimos datos guardados en este navegador.'
+      : 'No se pudo leer la hoja de Google. Revisa la conexión y recarga la página.';
+    return false;
+  }
+}
+
+/* ---------------- Resumen ---------------- */
+function pintarResumen() {
+  const t = Datos.avanceGrupo(E.f, GUIAS);
+  [['Zajuna', t.zajuna], ['Sofia', t.sofia]].forEach(([n, v]) => {
+    $('ring' + n + 'Pct').textContent = pc(v);
+    $('ring' + n).style.strokeDashoffset = 289 * (1 - (v || 0) / 100);
+  });
+  $('heroTitulo').textContent = `Estado de Avance en las ${COMPETENCIAS.length} Competencias`;
+
+  const porComp = COMPETENCIAS.map(c => ({ c, v: Datos.avanceGrupo(E.f, GUIAS, c).zajuna })).filter(x => x.v !== null);
+  const completas = porComp.filter(x => x.v === 100).length;
+  const atraso = porComp.slice().sort((a, b) => a.v - b.v)[0];
+  const tarjeta = (clase, icono, titulo, valor, col, pie) => `<div class="kpi-card ${clase}"><div class="kpi-icon-wrap"><i data-lucide="${icono}"></i></div><div class="kpi-header">${titulo}</div><div class="kpi-number num" style="color:${col};">${valor}</div><div class="kpi-footnote">${pie}</div></div>`;
+  $('kpiRow').innerHTML =
+    tarjeta('kpi-good', 'file-check-2', 'Evidencias Zajuna', pc(t.zajuna), 'var(--good)', E.f.hayZ ? `<b>${t.evA}/${t.evT}</b> entregables aprobados` : 'Falta cargar Zajuna') +
+    tarjeta('kpi-warn', 'graduation-cap', 'Juicios SOFIA Plus', pc(t.sofia), 'var(--accent-primary)', E.f.hayS ? `<b>${t.rapA}/${t.rapT}</b> RAPs aprobados` : 'Falta cargar SOFIA') +
+    tarjeta('', 'award', 'Competencias 100%', E.f.hayZ ? completas + '/' + porComp.length : '—', 'var(--text-main)', E.f.hayZ ? `Evidencias completas en los ${t.n} aprendices` : 'Falta cargar Zajuna') +
+    tarjeta('kpi-bad', 'alert-triangle', 'Mayor atraso Zajuna', atraso ? atraso.v + '%' : '—', 'var(--bad)', atraso ? esc(CAT.competencias[atraso.c].corto) : 'Falta cargar Zajuna');
+}
+
+/* ---------------- Competencias ---------------- */
+function barra(tipo, c, v, aprobados, total) {
+  const z = tipo === 'zajuna';
+  const pie = v === null ? (z ? 'Sin evidencias cargadas' : 'Sin juicios cargados') : `${aprobados}/${total} ${z ? 'Entregables' : 'Juicios RAPs'}`;
+  return `<div class="bar-box ${tipo}-box" data-comp="${c}" data-tab="${tipo}">
+    <div class="bar-box-header"><span class="bar-box-title"><i data-lucide="${z ? 'file-check-2' : 'graduation-cap'}"></i> ${z ? 'Evidencias Zajuna' : 'Juicios SOFIA Plus'}</span><span class="bar-box-value" style="color:${color(v)}">${pc(v)}</span></div>
+    <div class="progress-track"><div class="progress-fill" style="width:${v || 0}%; background:${color(v)};"></div></div>
+    <div class="bar-box-footer"><span>${pie}</span><span>Pendientes <i data-lucide="chevron-right"></i></span></div>
+  </div>`;
+}
+function pintarCompetencias() {
+  const gs = guiasVista();
+  const html = competenciasDe(gs).map(c => {
+    const v = Datos.avanceGrupo(E.f, gs, c);
+    return `<div class="comp-item-card" data-comp="${c}" data-tab="all">
+      <div class="comp-item-top"><div><span class="comp-code-badge">${c}</span> <span class="comp-item-title">${esc(CAT.competencias[c].corto)}</span></div><span class="comp-guide-tag">${etiquetaGuias(guiasDeComp(c, gs))}</span></div>
+      <div class="comp-dual-bars">${barra('zajuna', c, v.zajuna, v.evA, v.evT)}${barra('sofia', c, v.sofia, v.rapA, v.rapT)}</div>
+    </div>`;
+  }).join('');
+  $('compListResumen').innerHTML = html;
+  $('compListFull').innerHTML = html;
+  document.querySelectorAll('[data-filtro-guia]').forEach(caja => {
+    caja.innerHTML = ['todas'].concat(GUIAS).map(g => `<button class="chip-btn ${String(E.guia) === String(g) ? 'active' : ''}" data-guia="${g}">${g === 'todas' ? 'Todas' : 'Guía ' + g}</button>`).join('');
+  });
+}
+
+/* ---------------- Fases ---------------- */
+function cifra(titulo, v, a, b) {
+  return `<div style="text-align:right;"><div style="font-size:11px; font-weight:700; color:var(--text-faint); text-transform:uppercase; letter-spacing:.05em;">${titulo}</div><div class="num" style="font-size:20px; font-weight:800; color:${color(v)};">${pc(v)} ${v === null ? '' : `<span style="font-size:12px; color:var(--text-muted);">(${a}/${b})</span>`}</div></div>`;
+}
+function pintarFases() {
+  $('phaseFilter').innerHTML = ['todas'].concat(FASES).map((f, i) => `<button class="chip-btn ${E.fase === f ? 'active' : ''}" data-fase="${f}">${f === 'todas' ? 'Todas las Fases' : 'Fase ' + i + ': ' + f}</button>`).join('');
+  const n = E.f.aprendices.length;
+  $('phasesContainer').innerHTML = FASES.map((fase, i) => {
+    if (E.fase !== 'todas' && E.fase !== fase) return '';
+    const gs = GUIAS.filter(g => CAT.guias[g].fase === fase), t = Datos.avanceGrupo(E.f, gs);
+    const bloques = competenciasDe(gs).map(c => {
+      const v = Datos.avanceGrupo(E.f, gs, c), rs = Datos.raps(gs, c);
+      const filas = rs.map(r => {
+        const ok = aprobadosRap(r), p = E.f.hayS ? Datos.pct(ok, n) : null;
+        const estado = p === null ? '' : p === 100
+          ? '<span class="status-badge complete" style="font-size:11px; padding:2px 8px;"><i data-lucide="check-circle-2"></i> 100% Al Día</span>'
+          : `<span class="status-badge attention" style="font-size:11px; padding:2px 8px;"><i data-lucide="clock"></i> En Progreso (${n - ok} pend.)</span>`;
+        return `<div style="display:flex; align-items:center; justify-content:space-between; background:var(--bg-card); padding:10px 14px; border-radius:var(--radius-sm); border:1px solid var(--border); font-size:13px; gap:12px; flex-wrap:wrap;">
+          <div style="display:flex; align-items:center; gap:10px; flex:1; min-width:240px;"><span class="rap-code">RAP ${r.split('-')[1]}</span><span style="font-weight:500;">${esc(CAT.raps[r] || '')}</span></div>
+          <div style="display:flex; align-items:center; gap:12px;"><span class="num" style="font-weight:700; color:${color(p)};">${p === null ? 'Sin juicios cargados' : `${ok}/${n} Aprobados (${p}%)`}</span>${estado}</div>
+        </div>`;
+      }).join('');
+      return `<div style="background:var(--bg-surface); border:1px solid var(--border); border-radius:var(--radius-lg); padding:20px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;">
+          <div style="display:flex; align-items:center; gap:12px;"><span class="comp-code-badge">${c}</span><div><div style="font-weight:700; font-size:15px;">${esc(CAT.competencias[c].corto)}</div><div style="font-size:12px; color:var(--text-muted); margin-top:2px;">${etiquetaGuias(guiasDeComp(c, gs))} · ${rs.length} RAP(s) en esta fase</div></div></div>
+          <div style="display:flex; align-items:center; gap:16px;">
+            <div class="num" style="font-size:12.5px; font-weight:700;">Zajuna: <span style="color:${color(v.zajuna)};">${pc(v.zajuna)}</span></div>
+            <div class="num" style="font-size:12.5px; font-weight:700;">SOFIA: <span style="color:${color(v.sofia)};">${pc(v.sofia)}</span></div>
+            <button class="chip-btn" data-comp="${c}" data-tab="all" style="font-size:12px; padding:4px 10px;"><i data-lucide="eye"></i> Detalle</button>
+          </div>
+        </div>
+        <div style="display:grid; gap:8px; margin-top:14px; padding-top:14px; border-top:1px dashed var(--border);">${filas}</div>
+      </div>`;
+    }).join('');
+    return `<div style="background:var(--bg-card); border:1px solid var(--border); border-radius:var(--radius-xl); padding:28px; margin-bottom:36px; box-shadow:var(--shadow-md);">
+      <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:16px; padding-bottom:20px; border-bottom:1px solid var(--border); margin-bottom:24px;">
+        <div style="display:flex; align-items:center; gap:10px;"><span class="hero-tag" style="margin:0;"><i data-lucide="layers"></i> ${etiquetaGuias(gs)}</span><h2 style="font-size:22px; font-weight:800;">Fase ${i + 1}: ${esc(fase)}</h2></div>
+        <div style="display:flex; gap:20px;">${cifra('Evidencias Zajuna', t.zajuna, t.evA, t.evT)}${cifra('Juicios SOFIA Plus', t.sofia, t.rapA, t.rapT)}</div>
+      </div>
+      <div style="display:grid; gap:20px;">${bloques}</div>
+    </div>`;
+  }).join('');
+}
+
+/* ---------------- Aprendices ---------------- */
+// El estado se decide con las evidencias (lo que depende del aprendiz); SOFIA solo cuenta para «Al día»
+function estadoAprendiz(v) {
+  if ((v.zajuna === null || v.zajuna === 100) && (v.sofia === null || v.sofia === 100)) return '<span class="status-badge complete"><i data-lucide="check-circle-2"></i> 100% Al Día</span>';
+  if (v.zajuna !== null && v.zajuna < 50) return '<span class="status-badge blocked"><i data-lucide="alert-circle"></i> Requiere Atención</span>';
+  return '<span class="status-badge attention"><i data-lucide="clock"></i> En Progreso</span>';
+}
+function pintarAprendices() {
+  const q = Datos.norm($('searchInput').value);
+  const filas = E.f.aprendices.filter(a => !q || Datos.norm(a.nombre).includes(q)).map((a, i) => {
+    const v = Datos.avanceAprendiz(E.f, a, GUIAS);
+    return `<tr data-apr="${esc(a.nombre)}">
+      <td class="num col-nowrap" style="color:var(--text-faint); font-weight:700;">${i + 1}</td>
+      <td><div class="learner-profile-cell"><div class="avatar-circle">${esc(iniciales(a.nombre))}</div><span class="learner-name-text">${esc(a.nombre)}</span></div></td>
+      <td class="num col-nowrap" style="font-weight:700; text-align:center; color:${color(v.zajuna)};">${pc(v.zajuna)}</td>
+      <td class="num col-nowrap" style="font-weight:700; text-align:center; color:${color(v.sofia)};">${pc(v.sofia)}</td>
+      <td class="col-nowrap">${estadoAprendiz(v)}</td>
+    </tr>`;
+  }).join('');
+  document.querySelector('#rosterTable tbody').innerHTML = filas || `<tr><td colspan="5" style="text-align:center; color:var(--text-faint);">${hayDatos() ? 'Ningún aprendiz coincide con la búsqueda.' : 'Aún no hay datos cargados.'}</td></tr>`;
+  $('totalApr').textContent = hayDatos() ? `(${E.f.aprendices.length})` : '';
+  iconos();
+}
+
+/* ---------------- Ventanas de detalle ---------------- */
+const insignia = (clase, icono, texto, titulo) => `<span class="status-badge ${clase}" title="${esc(titulo || texto)}"><i data-lucide="${icono}"></i> ${esc(texto)}</span>`;
+function insigniaEv(a, e) {
+  const nombre = evCorta(e) + ' · ' + Datos.nombreEvidencia(E.f, e);
+  if (a.ev[e] === 'A') return insignia('complete', 'check-circle-2', nombre + ': Aprobada', e);
+  if (a.ev[e] === 'D') return insignia('blocked', 'alert-circle', nombre + ': Corregir y reenviar', e);
+  return insignia('attention', 'clock', nombre + ': Por entregar o en revisión', e);
+}
+function insigniaRap(a, r) {
+  const n = 'RAP ' + r.split('-')[1];
+  if (a.rap[r] === 'APROBADO') return insignia('complete', 'check-circle-2', n + ': Aprobado', CAT.raps[r]);
+  if (a.rap[r] === 'NO APROBADO') return insignia('blocked', 'alert-circle', n + ': No aprobado', CAT.raps[r]);
+  return insignia('attention', 'clock', n + ': Por evaluar', CAT.raps[r]);
+}
+function cajaAprendiz(a, cifraTxt, v, insignias) {
+  return `<div class="caja" data-apr="${esc(a.nombre)}"><div class="caja-cab">
+    <div style="display:flex; align-items:center; gap:10px;"><div class="avatar-circle" style="width:30px; height:30px; font-size:11px;">${esc(iniciales(a.nombre))}</div><b>${esc(a.nombre)}</b></div>
+    <span class="num" style="font-weight:700; color:${color(v)}">${cifraTxt}</span></div><div class="insignias">${insignias}</div></div>`;
+}
+const todoBien = texto => `<div style="color:var(--good); font-size:13.5px; font-weight:600; padding:14px; background:var(--good-soft); border-radius:12px; border:1px solid var(--good);">${texto}</div>`;
+
+function vistaCompetencia({ c, tab }) {
+  const gs = guiasDeComp(c, guiasVista()).length ? guiasDeComp(c, guiasVista()) : guiasDeComp(c, GUIAS);
+  const v = Datos.avanceGrupo(E.f, gs, c), evs = Datos.evidencias(E.f, gs, c), rs = Datos.raps(gs, c), n = E.f.aprendices.length;
+  const lista = E.f.aprendices.map(a => ({ a, v: Datos.avanceAprendiz(E.f, a, gs, c) }));
+  const penZ = E.f.hayZ ? lista.filter(x => x.v.evA < x.v.evT) : [];
+  const penS = E.f.hayS ? lista.filter(x => x.v.rapA < x.v.rapT) : [];
+  const caja = (t, icono, titulo, valor, a, b, pen) => `<div class="modal-stat-box" data-mtab="${t}" style="cursor:pointer;"><div class="lbl"><i data-lucide="${icono}"></i> ${titulo}</div><div class="val num" style="color:${color(valor)}">${pc(valor)} ${valor === null ? '' : `(${a}/${b})`}</div><div style="font-size:11.5px; color:var(--text-faint); margin-top:4px;">${pen} aprendices pendientes</div></div>`;
+  const pestana = (t, texto) => `<button class="modal-tab-btn ${tab === t ? 'active' : ''}" data-mtab="${t}">${texto}</button>`;
+  const panel = (t, html) => `<div class="modal-tab-content" id="mTab-${t}" style="display:${tab === t ? 'block' : 'none'};">${html}</div>`;
+
+  const raps = rs.map(r => {
+    const ok = aprobadosRap(r);
+    return `<div class="rap-detail-row"><span class="rap-code">${r.split('-')[1]}</span><span class="rap-name-text">${esc(CAT.raps[r] || '')}</span><span class="num" style="font-weight:700; color:${color(E.f.hayS ? Datos.pct(ok, n) : null)}">${E.f.hayS ? ok + '/' + n + ' Aprobados' : 'Sin juicios'}</span></div>`;
+  }).join('');
+  const evidencias = evs.map(e => {
+    const k = E.f.hayZ ? Datos.conteoEvidencia(E.f, e) : null;
+    return `<div class="rap-detail-row"><span class="rap-code">${evCorta(e)}</span><span class="rap-name-text">${esc(Datos.nombreEvidencia(E.f, e))}</span><span class="num" style="font-weight:700; color:${color(k ? Datos.pct(k.A, n) : null)}">${k ? k.A + '/' + n + ' Aprobadas' : 'Sin datos'}</span></div>`;
+  }).join('');
+  const zajuna = !E.f.hayZ ? '<p>Aún no hay datos de Zajuna.</p>' : !penZ.length ? todoBien('¡Excelente! Todo el grupo completó las evidencias de esta competencia.')
+    : penZ.map(x => cajaAprendiz(x.a, `${x.v.evA} / ${x.v.evT} Evidencias`, x.v.zajuna, evs.filter(e => x.a.ev[e] !== 'A').map(e => insigniaEv(x.a, e)).join(''))).join('');
+  const sofia = !E.f.hayS ? '<p>Aún no hay datos de SOFIA Plus.</p>' : !penS.length ? todoBien('¡Excelente! Todo el grupo tiene los RAPs aprobados.')
+    : penS.map(x => cajaAprendiz(x.a, `${x.v.rapA} / ${x.v.rapT} RAPs`, x.v.sofia, rs.filter(r => x.a.rap[r] !== 'APROBADO').map(r => insigniaRap(x.a, r)).join(''))).join('');
+
+  return {
+    titulo: CAT.competencias[c].corto,
+    sub: `Código: ${c} · ${etiquetaGuias(gs)}`,
+    html: `<div class="stat-cards-grid">${caja('zajuna', 'file-check-2', 'Zajuna (Evidencias)', v.zajuna, v.evA, v.evT, penZ.length)}${caja('sofia', 'graduation-cap', 'SOFIA Plus (Juicios)', v.sofia, v.rapA, v.rapT, penS.length)}</div>
+      <div class="modal-tabs">${pestana('all', 'Resultados y evidencias')}${pestana('zajuna', `Pendientes Zajuna (${penZ.length})`)}${pestana('sofia', `Pendientes SOFIA (${penS.length})`)}</div>
+      ${panel('all', `<div class="modal-sub-title">Resultados de Aprendizaje (RAPs)</div>${raps}<div class="modal-sub-title" style="margin-top:24px;">Evidencias en Zajuna</div>${evidencias || '<p>Sin evidencias en el reporte cargado.</p>'}`)}
+      ${panel('zajuna', zajuna)}${panel('sofia', sofia)}`
+  };
+}
+
+function vistaAprendiz({ nombre }) {
+  const a = E.f.aprendices.find(x => x.nombre === nombre);
+  if (!a) return { titulo: nombre, sub: '', html: '<p>Sin datos.</p>' };
+  const v = Datos.avanceAprendiz(E.f, a, GUIAS);
+  const bloque = (c, tab, texto, p, insignias) => `<div class="caja" data-comp="${c}" data-tab="${tab}"><div class="caja-cab"><div><span class="rap-code">${c}</span> <b style="margin-left:6px;">${esc(CAT.competencias[c].corto)}</b></div><span class="num" style="font-weight:700; font-size:13px; color:${color(p)}">${texto}</span></div><div class="insignias">${insignias}</div></div>`;
+  let html = `<div class="stat-cards-grid">
+    <div class="modal-stat-box"><div class="lbl"><i data-lucide="file-check-2"></i> Zajuna (Evidencias)</div><div class="val num" style="color:${color(v.zajuna)}">${pc(v.zajuna)} ${v.zajuna === null ? '' : `(${v.evA}/${v.evT})`}</div></div>
+    <div class="modal-stat-box"><div class="lbl"><i data-lucide="graduation-cap"></i> SOFIA Plus (Juicios)</div><div class="val num" style="color:${color(v.sofia)}">${pc(v.sofia)} ${v.sofia === null ? '' : `(${v.rapA}/${v.rapT})`}</div></div>
+  </div>`;
+  if (E.f.hayZ) {
+    // Primero lo que falta: es lo que el aprendiz viene a buscar
+    const faltan = Datos.evidencias(E.f, GUIAS).filter(e => a.ev[e] !== 'A');
+    html += `<div class="modal-sub-title"><i data-lucide="list-todo"></i> Lo que falta (${faltan.length})</div>`;
+    html += faltan.length ? `<div class="insignias" style="margin-bottom:26px;">${faltan.map(e => insigniaEv(a, e)).join('')}</div>` : todoBien('¡Felicitaciones! No hay evidencias pendientes.');
+    html += `<div class="modal-sub-title" style="margin-top:24px;"><i data-lucide="list-checks"></i> Evidencias por competencia</div>`;
+    COMPETENCIAS.forEach(c => {
+      const evs = Datos.evidencias(E.f, GUIAS, c);
+      if (!evs.length) return;
+      const vc = Datos.avanceAprendiz(E.f, a, GUIAS, c);
+      html += bloque(c, 'zajuna', `${vc.evA}/${vc.evT} Evidencias`, vc.zajuna, evs.map(e => insigniaEv(a, e)).join(''));
+    });
+  }
+  if (E.f.hayS) {
+    html += `<div class="modal-sub-title" style="margin-top:28px;"><i data-lucide="graduation-cap"></i> Juicios en SOFIA Plus</div>`;
+    COMPETENCIAS.forEach(c => {
+      const vc = Datos.avanceAprendiz(E.f, a, GUIAS, c);
+      html += bloque(c, 'sofia', `${vc.rapA}/${vc.rapT} Juicios`, vc.sofia, Datos.raps(GUIAS, c).map(r => insigniaRap(a, r)).join(''));
+    });
+  }
+  return { titulo: a.nombre, sub: `Expediente del aprendiz · GDAI Ficha ${FICHA}`, html };
+}
+
+function pintarModal() {
+  const m = modalActual.tipo === 'comp' ? vistaCompetencia(modalActual) : vistaAprendiz(modalActual);
+  $('modalName').textContent = m.titulo;
+  $('modalDoc').textContent = m.sub;
+  $('modalBody').innerHTML = m.html;
+  $('modalBackBtn').style.display = historial.length ? 'inline-flex' : 'none';
+  $('modalOverlay').classList.add('open');
+  $('modalBody').scrollTop = 0;
+  iconos();
+}
+function abrir(estado) {
+  if (modalActual) historial.push(modalActual); else historial.length = 0;
+  modalActual = estado; pintarModal();
+}
+function cerrar() { modalActual = null; historial.length = 0; $('modalOverlay').classList.remove('open'); }
+
+/* ---------------- Actualizar datos (solo instructor) ---------------- */
+function exclusionesGuardadas() {
+  try {
+    const d = (JSON.parse(localStorage.getItem(CLAVE_EXCL)) || {})[FICHA];
+    return d ? { documentos: new Set(d.documentos), nombres: new Set(d.nombres) } : null;
+  } catch (e) { return null; }
+}
+function guardarExclusiones(excl) {
+  let todo = {};
+  try { todo = JSON.parse(localStorage.getItem(CLAVE_EXCL)) || {}; } catch (e) { todo = {}; }
+  todo[FICHA] = { documentos: Array.from(excl.documentos), nombres: Array.from(excl.nombres) };
+  try { localStorage.setItem(CLAVE_EXCL, JSON.stringify(todo)); } catch (e) { /* sin espacio */ }
+}
+async function leerHoja(archivo) {
+  try {
+    const wb = XLSX.read(new Uint8Array(await archivo.arrayBuffer()), { type: 'array' });
+    return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' });
+  } catch (e) { throw new Error('El archivo ' + archivo.name + ' no es una hoja de cálculo válida.'); }
+}
+function decir(html, tipo) {
+  const a = $('cargaAviso');
+  a.style.display = 'block';
+  a.style.background = tipo === 'mal' ? 'var(--bad-soft)' : tipo === 'ok' ? 'var(--good-soft)' : 'var(--accent-soft)';
+  a.style.color = tipo === 'mal' ? 'var(--bad)' : tipo === 'ok' ? 'var(--good)' : 'var(--text-main)';
+  a.innerHTML = html;
+}
+async function procesarCarga() {
+  const aZ = $('fZajuna').files[0], aS = $('fSofia').files[0], aD = $('fDeser').files[0], clave = $('fClave').value;
+  if (!aZ && !aS && !aD) return decir('Seleccione al menos un reporte, o el listado de deserción.', 'mal');
+  if (!clave) return decir('Escriba la clave de administrador.', 'mal');
+  $('btnProcesar').disabled = true; decir('Procesando…', 'info');
+  try {
+    const previo = E.crudo, avisos = [];
+    let excl;
+    if (aD) {
+      if (/Ficha_\d+/i.test(aD.name) && !aD.name.includes(FICHA)) throw new Error('Ese listado de deserción es de otra ficha. Este sitio es de la ' + FICHA + '.');
+      excl = Datos.parsearDesercion(await aD.text());
+      if (!excl.documentos.size) throw new Error('No encontré aprendices en el listado de deserción (Ficha_' + FICHA + '_desercion.md).');
+      guardarExclusiones(excl);
+    } else excl = exclusionesGuardadas();
+    if (!excl) avisos.push('Sin listado de deserción: se incluyen todos los aprendices «EN FORMACION». Cargue Ficha_' + FICHA + '_desercion.md.');
+
+    let sofia = null, zajuna = null, porDoc = null, nombres = {};
+    if (aS) {
+      const filas = await leerHoja(aS);
+      const cabecera = filas.slice(0, 12).map(r => r.join(' ')).join(' ');
+      if (/Ficha de Caracterizaci/i.test(cabecera) && !cabecera.includes(FICHA)) throw new Error('El reporte de SOFIA no corresponde a la ficha ' + FICHA + '.');
+      const r = Datos.limpiarSofia(filas, excl);
+      sofia = r.matriz; porDoc = r.porDocumento; nombres = r.nombres; avisos.push(...r.avisos);
+      if (r.excluidos) avisos.push(r.excluidos + ' aprendices en deserción excluidos de SOFIA.');
+    } else if (previo.sofia) previo.sofia.slice(1).forEach(f => { nombres[f[0]] = f[1]; });
+    if (aZ) {
+      const r = Datos.limpiarZajuna(await leerHoja(aZ), porDoc, nombres, excl);
+      // El reporte de Zajuna no dice la ficha: se comprueba que los nombres coincidan con los ya cargados
+      const conocidos = new Set(Object.keys(nombres).map(Datos.norm));
+      if (conocidos.size) {
+        const coinciden = r.matriz.slice(1).filter(f => conocidos.has(Datos.norm(f[0]))).length;
+        if (coinciden < (r.matriz.length - 1) / 2) throw new Error('La mayoría de los nombres de ese reporte de Zajuna no están en la ficha ' + FICHA + '. Revise que sea el archivo correcto.');
+      }
+      zajuna = r.matriz; avisos.push(...r.avisos);
+      if (r.excluidos) avisos.push(r.excluidos + ' aprendices en deserción excluidos de Zajuna.');
+    }
+
+    const ahora = new Date().toISOString();
+    const nuevo = {
+      zajuna: zajuna || Datos.quitarExcluidos(previo.zajuna, excl) || null,
+      sofia: sofia || Datos.quitarExcluidos(previo.sofia, excl) || null,
+      actualizado: Object.assign({}, previo.actualizado, zajuna ? { zajuna: ahora } : {}, sofia ? { sofia: ahora } : {})
+    };
+    decir('Guardando en la hoja de Google…', 'info');
+    const resp = await fetch(CONFIG.SCRIPT_URL, { method: 'POST', body: JSON.stringify({ clave, ficha: FICHA, zajuna: zajuna || (excl ? nuevo.zajuna : null), sofia: sofia || (excl ? nuevo.sofia : null) }) });
+    const d = await resp.json();
+    if (d.estado !== 'ok') throw new Error('La hoja de Google rechazó la carga: ' + (d.mensaje || 'error desconocido'));
+    E.crudo = nuevo; guardarLocal(); recalcular(); pintar();
+    decir(`Listo: ${E.f.aprendices.length} aprendices activos. Guardado en la hoja de Google.` + (avisos.length ? '<br>• ' + avisos.map(esc).join('<br>• ') : ''), 'ok');
+  } catch (e) { decir(esc(e.message), 'mal'); }
+  $('btnProcesar').disabled = false;
+}
+
+/* ---------------- Pintado y eventos ---------------- */
+function pintar() {
+  $('avisoDatos').textContent = hayDatos() ? '' : 'Aún no hay datos cargados para esta ficha.';
+  $('badgeComp').textContent = COMPETENCIAS.length;
+  $('badgeFases').textContent = FASES.length + ' Fases';
+  $('badgeApr').textContent = hayDatos() ? E.f.aprendices.length : '—';
+  const a = E.f.actualizado || {}, ultima = [a.zajuna, a.sofia].filter(Boolean).sort().pop();
+  $('corte').textContent = ultima ? new Date(ultima).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : 'sin datos';
+  pintarResumen(); pintarCompetencias(); pintarFases(); pintarAprendices();
+  if (modalActual) pintarModal();
+  iconos();
+}
+function verVista(v) {
+  document.querySelectorAll('.nav-button').forEach(b => b.classList.toggle('active', b.dataset.view === v));
+  document.querySelectorAll('.view-section').forEach(s => s.classList.toggle('active', s.id === 'view-' + v));
+  $('sidebar').classList.remove('open');
+  window.scrollTo(0, 0);
+}
+
+document.addEventListener('click', ev => {
+  if (ev.target === $('modalOverlay')) return cerrar();
+  if (ev.target === $('cargaOverlay')) return $('cargaOverlay').classList.remove('open');
+  const t = ev.target.closest('[data-view],[data-guia],[data-fase],[data-mtab],[data-comp],[data-apr],[data-elegir],#modalClose,#modalBackBtn,#mobileMenuBtn,#btnActualizar,#cargaClose,#btnProcesar,#btnSincronizar');
+  if (!t) return;
+  const d = t.dataset;
+  if (t.id === 'modalClose') return cerrar();
+  if (t.id === 'modalBackBtn') { modalActual = historial.pop(); return pintarModal(); }
+  if (t.id === 'mobileMenuBtn') return $('sidebar').classList.toggle('open');
+  if (t.id === 'btnActualizar') return $('cargaOverlay').classList.add('open');
+  if (t.id === 'cargaClose') return $('cargaOverlay').classList.remove('open');
+  if (t.id === 'btnProcesar') return procesarCarga();
+  if (t.id === 'btnSincronizar') return sincronizar().then(ok => decir(ok ? 'Datos sincronizados con la hoja de Google.' : 'No se pudo conectar con la hoja de Google.', ok ? 'ok' : 'mal'));
+  if (d.elegir) return $(d.elegir).click();
+  if (d.view) return verVista(d.view);
+  if (d.guia) { E.guia = d.guia; pintarCompetencias(); return iconos(); }
+  if (d.fase) { E.fase = d.fase; pintarFases(); return iconos(); }
+  if (d.mtab) {
+    if (modalActual) modalActual.tab = d.mtab;
+    document.querySelectorAll('.modal-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.mtab === d.mtab));
+    return document.querySelectorAll('.modal-tab-content').forEach(p => { p.style.display = p.id === 'mTab-' + d.mtab ? 'block' : 'none'; });
+  }
+  if (d.apr) return abrir({ tipo: 'apr', nombre: d.apr });
+  if (d.comp) return abrir({ tipo: 'comp', c: d.comp, tab: d.tab || 'all' });
+});
+document.addEventListener('input', ev => { if (ev.target.id === 'searchInput') pintarAprendices(); });
+document.addEventListener('change', ev => {
+  const estado = ev.target.dataset.estado;
+  if (estado && ev.target.files[0]) $(estado).textContent = '✓ Archivo listo: ' + ev.target.files[0].name;
+});
+['dragover', 'drop'].forEach(tipo => document.addEventListener(tipo, ev => {
+  const caja = ev.target.closest && ev.target.closest('.upload-dropzone-box');
+  if (!caja) return;
+  ev.preventDefault();
+  if (tipo !== 'drop') return;
+  const entrada = caja.querySelector('input[type=file]');
+  entrada.files = ev.dataTransfer.files;
+  entrada.dispatchEvent(new Event('change', { bubbles: true }));
+}));
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { cerrar(); $('cargaOverlay').classList.remove('open'); } });
+
+document.title = `Seguimiento GDAI ${FICHA} — Dashboard`;
+document.querySelectorAll('[data-ficha]').forEach(el => { el.textContent = FICHA; });
+$('hubLink').href = CONFIG.HUB_URL;
+leerLocal(); recalcular(); pintar(); sincronizar();
