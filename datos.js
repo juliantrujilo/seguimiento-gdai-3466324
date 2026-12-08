@@ -209,6 +209,25 @@ const Datos = (() => {
     }));
     return out.sort();
   }
+  /* ---------- Cuándo un RAP está listo para calificar ----------
+     Las guías no cruzan evidencias con RAP. Regla:
+     - si la competencia tiene en la guía tantas actividades (AA) como RAP (y son varios): AA1 → primer RAP, AA2 → segundo…
+     - en los demás casos: todas las evidencias de la competencia en esa guía. */
+  function evidenciasDeRap(ficha, rap) {
+    const competencia = rap.split('-')[0];
+    const g = guiasDe('todas').find(n => CAT.guias[n].raps.includes(rap));
+    if (!g) return [];
+    const rs = raps([g], competencia), evs = evidencias(ficha, [g], competencia);
+    const aas = Array.from(new Set(evidencias(null, [g], competencia).map(c => partes(c).aa))).sort((a, b) => a - b);
+    return (rs.length > 1 && aas.length === rs.length) ? evs.filter(c => partes(c).aa === aas[rs.indexOf(rap)]) : evs;
+  }
+  // 'calificado' (aprobado en SOFIA) · 'porCalificar' (evidencias completas, sin juicio) · 'faltan' · null sin SOFIA
+  function estadoRap(ficha, a, rap) {
+    if (!ficha.hayS) return null;
+    if (a.rap[rap] === 'APROBADO') return 'calificado';
+    const evs = evidenciasDeRap(ficha, rap);
+    return ficha.hayZ && evs.length && evs.every(c => a.ev[c] === 'A') ? 'porCalificar' : 'faltan';
+  }
   function nombreEvidencia(ficha, codigo) {
     return CAT.evidencias[codigo] || (ficha && ficha.titulos[codigo]) || 'Evidencia';
   }
@@ -244,6 +263,6 @@ const Datos = (() => {
   }
 
   return { CAT, norm, partes, parsearDesercion, vacio, quitarExcluidos, limpiarSofia, limpiarZajuna, armarFicha, guiasDe, evidencias, raps,
-    nombreEvidencia, avanceAprendiz, avanceGrupo, conteoEvidencia, pct };
+    evidenciasDeRap, estadoRap, nombreEvidencia, avanceAprendiz, avanceGrupo, conteoEvidencia, pct };
 })();
 if (typeof module !== 'undefined') module.exports = Datos;

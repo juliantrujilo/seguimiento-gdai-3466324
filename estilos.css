@@ -1377,3 +1377,4 @@ h1, h2, h3, h4, .font-heading { font-family: 'Outfit','Plus Jakarta Sans',sans-s
 .aviso-vacio:empty { display: none; }
 .campo-clave { display: block; margin-top: 16px; font-size: 12px; font-weight: 700; color: var(--text-muted); }
 .campo-clave input { width: 100%; margin-top: 6px; padding-left: 14px; }
+.status-badge.info { background: rgba(2,132,199,0.1); color: #0369a1; }

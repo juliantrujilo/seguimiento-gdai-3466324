@@ -38,6 +38,7 @@
       <button class="nav-button active" data-view="resumen"><i data-lucide="layout-dashboard" class="nav-icon"></i><span>Resumen General</span></button>
       <button class="nav-button" data-view="competencias"><i data-lucide="book-open-check" class="nav-icon"></i><span>Competencias</span><span class="nav-badge" id="badgeComp"></span></button>
       <button class="nav-button" data-view="fases"><i data-lucide="git-branch" class="nav-icon"></i><span>Resultados por Fase</span><span class="nav-badge" id="badgeFases"></span></button>
+      <button class="nav-button" data-view="calificar"><i data-lucide="clipboard-check" class="nav-icon"></i><span>Por Calificar</span><span class="nav-badge" id="badgeCal">—</span></button>
       <button class="nav-button" data-view="aprendices"><i data-lucide="users" class="nav-icon"></i><span>Aprendices Activos</span><span class="nav-badge" id="badgeApr">—</span></button>
     </nav>
 
@@ -101,6 +102,17 @@
         <div class="filter-pills" id="phaseFilter"></div>
       </div>
       <div id="phasesContainer"></div>
+    </section>
+
+    <section class="view-section" id="view-calificar">
+      <div class="section-header-row" style="margin-bottom:24px;">
+        <div>
+          <h2 class="section-title"><i data-lucide="clipboard-check"></i> Por Calificar en SOFIA Plus</h2>
+          <p style="font-size:13.5px; color:var(--text-muted); margin-top:4px;" id="resumenCal"></p>
+        </div>
+        <div class="filter-pills" data-filtro-guia></div>
+      </div>
+      <div id="listaCal"></div>
     </section>
 
     <section class="view-section" id="view-aprendices">

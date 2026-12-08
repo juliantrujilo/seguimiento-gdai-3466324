@@ -30,6 +30,7 @@ const guiasDeComp = (c, guias) => guias.filter(g => CAT.guias[g].competencias.in
 const etiquetaGuias = gs => gs.length === 1 ? 'Guía ' + gs[0] : 'Guías ' + gs.slice(0, -1).join(', ') + ' y ' + gs[gs.length - 1];
 const evCorta = e => { const p = Datos.partes(e); return `G${p.guia} AA${p.aa}-EV${String(p.ev).padStart(2, '0')}`; };
 const aprobadosRap = r => E.f.aprendices.filter(a => a.rap[r] === 'APROBADO').length;
+const porCalificar = r => E.f.aprendices.filter(a => Datos.estadoRap(E.f, a, r) === 'porCalificar');
 
 /* ---------------- Carga y guardado ---------------- */
 function recalcular() {
@@ -77,10 +78,11 @@ function pintarResumen() {
 function barra(tipo, c, v, aprobados, total) {
   const z = tipo === 'zajuna';
   const pie = v === null ? (z ? 'Sin evidencias cargadas' : 'Sin juicios cargados') : `${aprobados}/${total} ${z ? 'Entregables' : 'Juicios RAPs'}`;
-  return `<div class="bar-box ${tipo}-box" data-comp="${c}" data-tab="${tipo}">
+  const cola = z ? 'Pendientes' : 'Por calificar: ' + Datos.raps(guiasVista(), c).reduce((s, r) => s + porCalificar(r).length, 0);
+  return `<div class="bar-box ${tipo}-box" data-comp="${c}" data-tab="${z ? 'zajuna' : 'calificar'}">
     <div class="bar-box-header"><span class="bar-box-title"><i data-lucide="${z ? 'file-check-2' : 'graduation-cap'}"></i> ${z ? 'Evidencias Zajuna' : 'Juicios SOFIA Plus'}</span><span class="bar-box-value" style="color:${color(v)}">${pc(v)}</span></div>
     <div class="progress-track"><div class="progress-fill" style="width:${v || 0}%; background:${color(v)};"></div></div>
-    <div class="bar-box-footer"><span>${pie}</span><span>Pendientes <i data-lucide="chevron-right"></i></span></div>
+    <div class="bar-box-footer"><span>${pie}</span><span>${cola} <i data-lucide="chevron-right"></i></span></div>
   </div>`;
 }
 function pintarCompetencias() {
@@ -99,6 +101,37 @@ function pintarCompetencias() {
   });
 }
 
+/* ---------------- Por calificar ---------------- */
+function pintarCalificar() {
+  const gs = guiasVista();
+  let juicios = 0, total = 0;
+  const personas = new Set();
+  GUIAS.forEach(g => Datos.raps([g]).forEach(r => { total += porCalificar(r).length; }));
+  $('badgeCal').textContent = E.f.hayS && E.f.hayZ ? total : '—';
+
+  const html = gs.map(g => CAT.guias[g].competencias.map(c => {
+    const filas = Datos.raps([g], c).map(r => {
+      const listos = porCalificar(r);
+      if (!listos.length) return '';
+      juicios += listos.length;
+      listos.forEach(a => personas.add(a.nombre));
+      const evs = Datos.evidencias(E.f, [g], c), propias = Datos.evidenciasDeRap(E.f, r);
+      const requisito = propias.length === evs.length ? 'Las ' + evs.length + ' evidencias de la competencia en la guía' : propias.map(evCorta).join(', ');
+      return `<div style="background:var(--bg-surface); border:1px solid var(--border); border-radius:var(--radius-md); padding:14px 16px; margin-top:12px;">
+        <div class="caja-cab"><div style="flex:1; min-width:260px;"><span class="rap-code">RAP ${r.split('-')[1]}</span> <span style="font-size:13px; font-weight:600;">${esc(CAT.raps[r] || '')}</span><div style="font-size:11.5px; color:var(--text-faint); margin-top:3px;">Requisito cumplido: ${esc(requisito)}</div></div>
+        <button class="chip-btn" data-copiar="${r}" style="font-size:12px; padding:4px 10px;">Copiar ${listos.length} ${listos.length === 1 ? 'nombre' : 'nombres'}</button></div>
+        <div class="insignias">${listos.map(a => `<button class="chip-btn" data-apr="${esc(a.nombre)}" style="font-size:11.5px; padding:3px 10px;">${esc(a.nombre)}</button>`).join('')}</div>
+      </div>`;
+    }).join('');
+    return filas ? `<div class="comp-item-card" style="cursor:default; margin-bottom:18px;"><div class="comp-item-top"><div><span class="comp-code-badge">${c}</span> <span class="comp-item-title">${esc(CAT.competencias[c].corto)}</span></div><span class="comp-guide-tag">Guía ${g}</span></div>${filas}</div>` : '';
+  }).join('')).join('');
+
+  const fecha = (E.f.actualizado || {}).sofia;
+  $('resumenCal').textContent = !(E.f.hayS && E.f.hayZ) ? 'Se necesitan los reportes de Zajuna y de SOFIA Plus.'
+    : `${juicios} juicios por registrar, de ${personas.size} aprendices con las evidencias completas para esos resultados. Según el reporte de SOFIA${fecha ? ' del ' + new Date(fecha).toLocaleDateString('es-CO', { day: 'numeric', month: 'long' }) : ''}.`;
+  $('listaCal').innerHTML = html || '<div class="aviso-vacio">No hay juicios pendientes por registrar con este filtro.</div>';
+}
+
 /* ---------------- Fases ---------------- */
 function cifra(titulo, v, a, b) {
   return `<div style="text-align:right;"><div style="font-size:11px; font-weight:700; color:var(--text-faint); text-transform:uppercase; letter-spacing:.05em;">${titulo}</div><div class="num" style="font-size:20px; font-weight:800; color:${color(v)};">${pc(v)} ${v === null ? '' : `<span style="font-size:12px; color:var(--text-muted);">(${a}/${b})</span>`}</div></div>`;
@@ -113,9 +146,10 @@ function pintarFases() {
       const v = Datos.avanceGrupo(E.f, gs, c), rs = Datos.raps(gs, c);
       const filas = rs.map(r => {
         const ok = aprobadosRap(r), p = E.f.hayS ? Datos.pct(ok, n) : null;
-        const estado = p === null ? '' : p === 100
-          ? '<span class="status-badge complete" style="font-size:11px; padding:2px 8px;"><i data-lucide="check-circle-2"></i> 100% Al Día</span>'
-          : `<span class="status-badge attention" style="font-size:11px; padding:2px 8px;"><i data-lucide="clock"></i> En Progreso (${n - ok} pend.)</span>`;
+        const listos = porCalificar(r).length, sinEv = n - ok - listos;
+        const chip = (clase, icono, texto) => `<span class="status-badge ${clase}" style="font-size:11px; padding:2px 8px;"><i data-lucide="${icono}"></i> ${texto}</span>`;
+        const estado = p === null ? '' : p === 100 ? chip('complete', 'check-circle-2', '100% Al Día')
+          : (listos ? chip('info', 'clipboard-check', listos + ' por calificar') : '') + (sinEv ? chip('attention', 'clock', sinEv + ' sin completar') : '');
         return `<div style="display:flex; align-items:center; justify-content:space-between; background:var(--bg-card); padding:10px 14px; border-radius:var(--radius-sm); border:1px solid var(--border); font-size:13px; gap:12px; flex-wrap:wrap;">
           <div style="display:flex; align-items:center; gap:10px; flex:1; min-width:240px;"><span class="rap-code">RAP ${r.split('-')[1]}</span><span style="font-weight:500;">${esc(CAT.raps[r] || '')}</span></div>
           <div style="display:flex; align-items:center; gap:12px;"><span class="num" style="font-weight:700; color:${color(p)};">${p === null ? 'Sin juicios cargados' : `${ok}/${n} Aprobados (${p}%)`}</span>${estado}</div>
@@ -147,6 +181,7 @@ function pintarFases() {
 // El estado se decide con las evidencias (lo que depende del aprendiz); SOFIA solo cuenta para «Al día»
 function estadoAprendiz(v) {
   if ((v.zajuna === null || v.zajuna === 100) && (v.sofia === null || v.sofia === 100)) return '<span class="status-badge complete"><i data-lucide="check-circle-2"></i> 100% Al Día</span>';
+  if (v.zajuna === 100) return '<span class="status-badge info"><i data-lucide="clipboard-check"></i> Por calificar</span>';
   if (v.zajuna !== null && v.zajuna < 50) return '<span class="status-badge blocked"><i data-lucide="alert-circle"></i> Requiere Atención</span>';
   return '<span class="status-badge attention"><i data-lucide="clock"></i> En Progreso</span>';
 }
@@ -176,10 +211,11 @@ function insigniaEv(a, e) {
   return insignia('attention', 'clock', nombre + ': Por entregar o en revisión', e);
 }
 function insigniaRap(a, r) {
-  const n = 'RAP ' + r.split('-')[1];
-  if (a.rap[r] === 'APROBADO') return insignia('complete', 'check-circle-2', n + ': Aprobado', CAT.raps[r]);
+  const n = 'RAP ' + r.split('-')[1], estado = Datos.estadoRap(E.f, a, r);
+  if (estado === 'calificado') return insignia('complete', 'check-circle-2', n + ': Aprobado', CAT.raps[r]);
+  if (estado === 'porCalificar') return insignia('info', 'clipboard-check', n + ': En espera de calificación', CAT.raps[r]);
   if (a.rap[r] === 'NO APROBADO') return insignia('blocked', 'alert-circle', n + ': No aprobado', CAT.raps[r]);
-  return insignia('attention', 'clock', n + ': Por evaluar', CAT.raps[r]);
+  return insignia('attention', 'clock', n + ': Completa tus evidencias', CAT.raps[r]);
 }
 function cajaAprendiz(a, cifraTxt, v, insignias) {
   return `<div class="caja" data-apr="${esc(a.nombre)}"><div class="caja-cab">
@@ -193,8 +229,8 @@ function vistaCompetencia({ c, tab }) {
   const v = Datos.avanceGrupo(E.f, gs, c), evs = Datos.evidencias(E.f, gs, c), rs = Datos.raps(gs, c), n = E.f.aprendices.length;
   const lista = E.f.aprendices.map(a => ({ a, v: Datos.avanceAprendiz(E.f, a, gs, c) }));
   const penZ = E.f.hayZ ? lista.filter(x => x.v.evA < x.v.evT) : [];
-  const penS = E.f.hayS ? lista.filter(x => x.v.rapA < x.v.rapT) : [];
-  const caja = (t, icono, titulo, valor, a, b, pen) => `<div class="modal-stat-box" data-mtab="${t}" style="cursor:pointer;"><div class="lbl"><i data-lucide="${icono}"></i> ${titulo}</div><div class="val num" style="color:${color(valor)}">${pc(valor)} ${valor === null ? '' : `(${a}/${b})`}</div><div style="font-size:11.5px; color:var(--text-faint); margin-top:4px;">${pen} aprendices pendientes</div></div>`;
+  const penS = E.f.aprendices.map(a => ({ a, listos: rs.filter(r => Datos.estadoRap(E.f, a, r) === 'porCalificar') })).filter(x => x.listos.length);
+  const caja = (t, icono, titulo, valor, a, b, pen) => `<div class="modal-stat-box" data-mtab="${t}" style="cursor:pointer;"><div class="lbl"><i data-lucide="${icono}"></i> ${titulo}</div><div class="val num" style="color:${color(valor)}">${pc(valor)} ${valor === null ? '' : `(${a}/${b})`}</div><div style="font-size:11.5px; color:var(--text-faint); margin-top:4px;">${pen}</div></div>`;
   const pestana = (t, texto) => `<button class="modal-tab-btn ${tab === t ? 'active' : ''}" data-mtab="${t}">${texto}</button>`;
   const panel = (t, html) => `<div class="modal-tab-content" id="mTab-${t}" style="display:${tab === t ? 'block' : 'none'};">${html}</div>`;
 
@@ -208,16 +244,16 @@ function vistaCompetencia({ c, tab }) {
   }).join('');
   const zajuna = !E.f.hayZ ? '<p>Aún no hay datos de Zajuna.</p>' : !penZ.length ? todoBien('¡Excelente! Todo el grupo completó las evidencias de esta competencia.')
     : penZ.map(x => cajaAprendiz(x.a, `${x.v.evA} / ${x.v.evT} Evidencias`, x.v.zajuna, evs.filter(e => x.a.ev[e] !== 'A').map(e => insigniaEv(x.a, e)).join(''))).join('');
-  const sofia = !E.f.hayS ? '<p>Aún no hay datos de SOFIA Plus.</p>' : !penS.length ? todoBien('¡Excelente! Todo el grupo tiene los RAPs aprobados.')
-    : penS.map(x => cajaAprendiz(x.a, `${x.v.rapA} / ${x.v.rapT} RAPs`, x.v.sofia, rs.filter(r => x.a.rap[r] !== 'APROBADO').map(r => insigniaRap(x.a, r)).join(''))).join('');
+  const calificar = !E.f.hayS ? '<p>Aún no hay datos de SOFIA Plus.</p>' : !penS.length ? '<p>No hay aprendices con las evidencias completas esperando calificación.</p>'
+    : penS.map(x => cajaAprendiz(x.a, `${x.listos.length} RAP por calificar`, null, x.listos.map(r => insigniaRap(x.a, r)).join(''))).join('');
 
   return {
     titulo: CAT.competencias[c].corto,
     sub: `Código: ${c} · ${etiquetaGuias(gs)}`,
-    html: `<div class="stat-cards-grid">${caja('zajuna', 'file-check-2', 'Zajuna (Evidencias)', v.zajuna, v.evA, v.evT, penZ.length)}${caja('sofia', 'graduation-cap', 'SOFIA Plus (Juicios)', v.sofia, v.rapA, v.rapT, penS.length)}</div>
-      <div class="modal-tabs">${pestana('all', 'Resultados y evidencias')}${pestana('zajuna', `Pendientes Zajuna (${penZ.length})`)}${pestana('sofia', `Pendientes SOFIA (${penS.length})`)}</div>
+    html: `<div class="stat-cards-grid">${caja('zajuna', 'file-check-2', 'Zajuna (Evidencias)', v.zajuna, v.evA, v.evT, penZ.length + ' aprendices sin completar')}${caja('calificar', 'graduation-cap', 'SOFIA Plus (Juicios)', v.sofia, v.rapA, v.rapT, penS.length + ' aprendices por calificar')}</div>
+      <div class="modal-tabs">${pestana('all', 'Resultados y evidencias')}${pestana('calificar', `Por calificar (${penS.length})`)}${pestana('zajuna', `Faltan evidencias (${penZ.length})`)}</div>
       ${panel('all', `<div class="modal-sub-title">Resultados de Aprendizaje (RAPs)</div>${raps}<div class="modal-sub-title" style="margin-top:24px;">Evidencias en Zajuna</div>${evidencias || '<p>Sin evidencias en el reporte cargado.</p>'}`)}
-      ${panel('zajuna', zajuna)}${panel('sofia', sofia)}`
+      ${panel('calificar', calificar)}${panel('zajuna', zajuna)}`
   };
 }
 
@@ -247,7 +283,7 @@ function vistaAprendiz({ nombre }) {
     html += `<div class="modal-sub-title" style="margin-top:28px;"><i data-lucide="graduation-cap"></i> Juicios en SOFIA Plus</div>`;
     COMPETENCIAS.forEach(c => {
       const vc = Datos.avanceAprendiz(E.f, a, GUIAS, c);
-      html += bloque(c, 'sofia', `${vc.rapA}/${vc.rapT} Juicios`, vc.sofia, Datos.raps(GUIAS, c).map(r => insigniaRap(a, r)).join(''));
+      html += bloque(c, 'calificar', `${vc.rapA}/${vc.rapT} Juicios`, vc.sofia, Datos.raps(GUIAS, c).map(r => insigniaRap(a, r)).join(''));
     });
   }
   return { titulo: a.nombre, sub: `Expediente del aprendiz · GDAI Ficha ${FICHA}`, html };
@@ -356,7 +392,7 @@ function pintar() {
   $('badgeApr').textContent = hayDatos() ? E.f.aprendices.length : '—';
   const a = E.f.actualizado || {}, ultima = [a.zajuna, a.sofia].filter(Boolean).sort().pop();
   $('corte').textContent = ultima ? new Date(ultima).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : 'sin datos';
-  pintarResumen(); pintarCompetencias(); pintarFases(); pintarAprendices();
+  pintarResumen(); pintarCalificar(); pintarCompetencias(); pintarFases(); pintarAprendices();
   if (modalActual) pintarModal();
   iconos();
 }
@@ -370,7 +406,7 @@ function verVista(v) {
 document.addEventListener('click', ev => {
   if (ev.target === $('modalOverlay')) return cerrar();
   if (ev.target === $('cargaOverlay')) return $('cargaOverlay').classList.remove('open');
-  const t = ev.target.closest('[data-view],[data-guia],[data-fase],[data-mtab],[data-comp],[data-apr],[data-elegir],#modalClose,#modalBackBtn,#mobileMenuBtn,#btnActualizar,#cargaClose,#btnProcesar,#btnSincronizar');
+  const t = ev.target.closest('[data-view],[data-guia],[data-fase],[data-mtab],[data-copiar],[data-comp],[data-apr],[data-elegir],#modalClose,#modalBackBtn,#mobileMenuBtn,#btnActualizar,#cargaClose,#btnProcesar,#btnSincronizar');
   if (!t) return;
   const d = t.dataset;
   if (t.id === 'modalClose') return cerrar();
@@ -382,7 +418,12 @@ document.addEventListener('click', ev => {
   if (t.id === 'btnSincronizar') return sincronizar().then(ok => decir(ok ? 'Datos sincronizados con la hoja de Google.' : 'No se pudo conectar con la hoja de Google.', ok ? 'ok' : 'mal'));
   if (d.elegir) return $(d.elegir).click();
   if (d.view) return verVista(d.view);
-  if (d.guia) { E.guia = d.guia; pintarCompetencias(); return iconos(); }
+  if (d.guia) { E.guia = d.guia; pintarCalificar(); pintarCompetencias(); return iconos(); }
+  if (d.copiar) {
+    const nombres = porCalificar(d.copiar).map(a => a.nombre).join('\n');
+    const avisar = texto => { t.textContent = texto; };
+    return navigator.clipboard.writeText(nombres).then(() => avisar('¡Copiado!'), () => avisar('No se pudo copiar'));
+  }
   if (d.fase) { E.fase = d.fase; pintarFases(); return iconos(); }
   if (d.mtab) {
     if (modalActual) modalActual.tab = d.mtab;
