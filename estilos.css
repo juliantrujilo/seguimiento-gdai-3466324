@@ -1378,3 +1378,16 @@ h1, h2, h3, h4, .font-heading { font-family: 'Outfit','Plus Jakarta Sans',sans-s
 .campo-clave { display: block; margin-top: 16px; font-size: 12px; font-weight: 700; color: var(--text-muted); }
 .campo-clave input { width: 100%; margin-top: 6px; padding-left: 14px; }
 .status-badge.info { background: rgba(2,132,199,0.1); color: #0369a1; }
+
+/* ---------- Novedades ---------- */
+.sel-nov, .obs-nov { font: inherit; font-size: 13px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: #fff; color: var(--text-main); }
+.sel-nov { min-width: 190px; max-width: 100%; }
+.obs-nov { width: 100%; min-width: 130px; }
+.obs-nov:disabled { background: transparent; border-style: dashed; }
+.est-nov { font-size: 12px; font-weight: 700; color: var(--text-muted); white-space: nowrap; }
+.est-nov.mal { color: var(--bad); }
+.est-nov.ok { color: var(--good); }
+.fila-nov { background: rgba(245, 158, 11, 0.07); }
+.bloqueo { max-width: 460px; margin: 40px auto; text-align: center; background: #fff; border: 1px solid var(--border); border-radius: var(--radius-xl); padding: 32px; box-shadow: var(--shadow-md); }
+.bloqueo .search-input { width: 100%; margin: 14px 0; padding-left: 14px; }
+#filtrosNov { flex-wrap: wrap; }

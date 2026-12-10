@@ -132,6 +132,79 @@ function pintarCalificar() {
   $('listaCal').innerHTML = html || '<div class="aviso-vacio">No hay juicios pendientes por registrar con este filtro.</div>';
 }
 
+/* ---------------- Novedades (solo instructor; pestaña privada de la hoja) ---------------- */
+const NOVEDADES = ['Aplazo la formación', 'No volvió / posible deserción', 'Traslado no tramitado', 'Cancelación no tramitada', 'Otro'];
+let claveNov = '';        // solo en memoria: se pide otra vez al recargar la página
+const filtroNov = { tipo: 'todos', q: '' };
+
+async function llamarNovedades(cambios) {
+  const resp = await fetch(CONFIG.SCRIPT_URL, { method: 'POST', body: JSON.stringify({ clave: claveNov, ficha: FICHA, accion: 'novedades', cambios }) });
+  const d = await resp.json();
+  if (d.estado !== 'ok') throw new Error(d.mensaje || 'error desconocido');
+  if (!d.novedades) throw new Error('El script de Google todavía es la versión anterior: falta pegar el código nuevo y publicar una nueva versión.');
+  E.nov = {}; d.novedades.forEach(n => { E.nov[n.aprendiz] = n; });
+}
+function conNovedad() { return E.f.aprendices.filter(a => E.nov && E.nov[a.nombre]); }
+
+function pintarNovedades() {
+  const cont = $('contNov');
+  if (!E.nov) {
+    $('badgeNov').textContent = '🔒';
+    cont.innerHTML = `<form class="bloqueo" id="formNov"><i data-lucide="lock" style="width:34px;height:34px;color:var(--accent-primary);"></i>
+      <h3 style="margin-top:10px;">Sección protegida</h3>
+      <p style="font-size:13px; color:var(--text-muted); margin-top:6px;">Escriba la clave de administrador para ver y registrar las novedades de la ficha ${FICHA}.</p>
+      <input type="password" id="claveNov" class="search-input" placeholder="Clave de administrador" autocomplete="off" required>
+      <div id="avisoNov" style="min-height:18px; font-size:12.5px; font-weight:700; color:var(--bad); margin-bottom:10px;"></div>
+      <button type="submit" class="chip-btn active" style="padding:9px 22px;"><i data-lucide="key-round"></i> Desbloquear</button></form>`;
+    return iconos();
+  }
+  const total = E.f.aprendices.length, con = conNovedad().length;
+  $('badgeNov').textContent = con;
+  cont.innerHTML = `<div id="resumenNov" style="margin-bottom:14px; font-size:14px;"></div>
+    <div class="filter-pills" id="filtrosNov" style="margin-bottom:14px;"></div>
+    <div class="roster-controls" style="margin-bottom:14px;"><div class="search-input-wrap"><i data-lucide="search" class="search-icon"></i><input type="text" id="buscarNov" class="search-input" placeholder="Buscar aprendiz por nombre..." value="${esc(filtroNov.q)}"></div></div>
+    <div class="table-card"><div class="table-responsive"><table class="roster-table"><thead><tr><th style="width:50px;">#</th><th>Aprendiz</th><th style="width:90px; text-align:center;">Zajuna</th><th style="width:215px;">Novedad</th><th>Observación</th><th style="width:100px;"></th></tr></thead><tbody id="cuerpoNov"></tbody></table></div></div>`;
+  pintarResumenNov(); pintarFilasNov(); iconos();
+}
+function pintarResumenNov() {
+  const total = E.f.aprendices.length, con = conNovedad(), porTipo = t => con.filter(a => E.nov[a.nombre].novedad === t).length;
+  const fuera = Object.keys(E.nov).length - con.length;
+  $('resumenNov').innerHTML = `<b>${con.length}</b> de <b>${total}</b> aprendices (${Datos.pct(con.length, total) || 0}%) tienen alguna novedad.` + (fuera ? ` <span style="color:var(--text-faint)">Hay ${fuera} novedad(es) de aprendices que ya no están en el seguimiento.</span>` : '');
+  const chip = (id, texto, n) => `<button class="chip-btn ${filtroNov.tipo === id ? 'active' : ''}" data-fnov="${esc(id)}">${esc(texto)} (${n})</button>`;
+  $('filtrosNov').innerHTML = chip('todos', 'Todos', total) + chip('con', 'Con novedad', con.length) + chip('sin', 'Sin novedad', total - con.length) + NOVEDADES.map(t => chip(t, t, porTipo(t))).join('');
+  $('badgeNov').textContent = con.length;
+}
+function pintarFilasNov() {
+  const q = Datos.norm(filtroNov.q);
+  const filas = E.f.aprendices.map((a, i) => ({ a, i })).filter(({ a }) => {
+    const n = E.nov[a.nombre];
+    if (q && !Datos.norm(a.nombre).includes(q)) return false;
+    return filtroNov.tipo === 'todos' || (filtroNov.tipo === 'con' ? !!n : filtroNov.tipo === 'sin' ? !n : !!n && n.novedad === filtroNov.tipo);
+  }).map(({ a, i }) => {
+    const n = E.nov[a.nombre], z = Datos.avanceAprendiz(E.f, a, GUIAS).zajuna;
+    return `<tr class="${n ? 'fila-nov' : ''}" data-nom="${esc(a.nombre)}"><td class="num col-nowrap" style="color:var(--text-faint); font-weight:700;">${i + 1}</td>
+      <td><div class="learner-profile-cell"><div class="avatar-circle">${esc(iniciales(a.nombre))}</div><span class="learner-name-text">${esc(a.nombre)}</span></div></td>
+      <td class="num col-nowrap" style="font-weight:700; text-align:center; color:${color(z)};">${pc(z)}</td>
+      <td><select class="sel-nov" aria-label="Novedad de ${esc(a.nombre)}"><option value="">Sin novedad</option>${NOVEDADES.map(t => `<option ${n && n.novedad === t ? 'selected' : ''}>${t}</option>`).join('')}</select></td>
+      <td><input class="obs-nov" maxlength="200" placeholder="${n ? 'Observación' : ''}" value="${esc(n ? n.observacion : '')}" ${n ? '' : 'disabled'} aria-label="Observación de ${esc(a.nombre)}"></td>
+      <td><span class="est-nov"></span></td></tr>`;
+  }).join('');
+  $('cuerpoNov').innerHTML = filas || '<tr><td colspan="6" style="text-align:center; color:var(--text-faint);">Ningún aprendiz coincide con el filtro.</td></tr>';
+}
+async function guardarNovedad(fila) {
+  const nombre = fila.dataset.nom, sel = fila.querySelector('.sel-nov'), obs = fila.querySelector('.obs-nov'), est = fila.querySelector('.est-nov');
+  const decirNov = (t, c) => { est.textContent = t; est.className = 'est-nov ' + (c || ''); };
+  obs.disabled = !sel.value;
+  if (!sel.value) obs.value = '';
+  if (sel.value === 'Otro' && obs.value.trim().length < 3) { decirNov('Escriba qué ocurrió', 'mal'); return obs.focus(); }
+  decirNov('Guardando…');
+  try {
+    await llamarNovedades([{ aprendiz: nombre, novedad: sel.value, observacion: obs.value.trim() }]);
+    fila.classList.toggle('fila-nov', !!E.nov[nombre]);
+    decirNov('✓ Guardado', 'ok'); pintarResumenNov(); iconos();
+  } catch (e) { decirNov('✕ ' + e.message, 'mal'); }
+}
+
 /* ---------------- Fases ---------------- */
 function cifra(titulo, v, a, b) {
   return `<div style="text-align:right;"><div style="font-size:11px; font-weight:700; color:var(--text-faint); text-transform:uppercase; letter-spacing:.05em;">${titulo}</div><div class="num" style="font-size:20px; font-weight:800; color:${color(v)};">${pc(v)} ${v === null ? '' : `<span style="font-size:12px; color:var(--text-muted);">(${a}/${b})</span>`}</div></div>`;
@@ -306,17 +379,26 @@ function abrir(estado) {
 function cerrar() { modalActual = null; historial.length = 0; $('modalOverlay').classList.remove('open'); }
 
 /* ---------------- Actualizar datos (solo instructor) ---------------- */
-function exclusionesGuardadas() {
+// Versiones anteriores guardaban el listado en este navegador: se sube a la hoja una vez y se borra de aquí
+function leerLegacy() {
   try {
     const d = (JSON.parse(localStorage.getItem(CLAVE_EXCL)) || {})[FICHA];
-    return d ? { documentos: new Set(d.documentos), nombres: new Set(d.nombres) } : null;
+    return d && (d.documentos.length || d.nombres.length) ? { documentos: new Set(d.documentos), nombres: new Set(d.nombres) } : null;
   } catch (e) { return null; }
 }
-function guardarExclusiones(excl) {
-  let todo = {};
-  try { todo = JSON.parse(localStorage.getItem(CLAVE_EXCL)) || {}; } catch (e) { todo = {}; }
-  todo[FICHA] = { documentos: Array.from(excl.documentos), nombres: Array.from(excl.nombres) };
-  try { localStorage.setItem(CLAVE_EXCL, JSON.stringify(todo)); } catch (e) { /* sin espacio */ }
+function borrarLegacy() {
+  try { const todo = JSON.parse(localStorage.getItem(CLAVE_EXCL)) || {}; delete todo[FICHA]; localStorage.setItem(CLAVE_EXCL, JSON.stringify(todo)); } catch (e) { /* nada que borrar */ }
+}
+// Suma el lote al listado de la hoja (pestaña privada) y devuelve el listado completo. Requiere la clave.
+async function exclusionesDeLaHoja(clave, lote) {
+  const resp = await fetch(CONFIG.SCRIPT_URL, { method: 'POST', body: JSON.stringify({ clave, ficha: FICHA, accion: 'exclusiones', lote: { documentos: Array.from(lote.documentos), nombres: Array.from(lote.nombres) } }) });
+  const d = await resp.json();
+  if (d.estado !== 'ok') throw new Error('La hoja de Google rechazó la solicitud: ' + (d.mensaje || 'error desconocido'));
+  if (!d.excl) throw new Error('El script de Google todavía es la versión anterior: falta pegar el código nuevo y publicar una nueva versión.');
+  return { documentos: new Set(d.excl.documentos), nombres: new Set(d.excl.nombres) };
+}
+function mostrarExcl() {
+  $('stDeser').textContent = 'Se guardan en la hoja de Google (privada), no en este navegador. Los archivos nuevos se suman a los ya guardados; no hace falta subir Zajuna ni SOFIA otra vez.';
 }
 async function leerHoja(archivo) {
   try {
@@ -332,20 +414,30 @@ function decir(html, tipo) {
   a.innerHTML = html;
 }
 async function procesarCarga() {
-  const aZ = $('fZajuna').files[0], aS = $('fSofia').files[0], aD = $('fDeser').files[0], clave = $('fClave').value;
-  if (!aZ && !aS && !aD) return decir('Seleccione al menos un reporte, o el listado de deserción.', 'mal');
+  const aZ = $('fZajuna').files[0], aS = $('fSofia').files[0], archivosD = Array.from($('fDeser').files), clave = $('fClave').value;
+  if (!aZ && !aS && !archivosD.length) return decir('Seleccione al menos un reporte, o uno o varios archivos de deserción.', 'mal');
   if (!clave) return decir('Escriba la clave de administrador.', 'mal');
   $('btnProcesar').disabled = true; decir('Procesando…', 'info');
   try {
     const previo = E.crudo, avisos = [];
-    let excl;
-    if (aD) {
-      if (/Ficha_\d+/i.test(aD.name) && !aD.name.includes(FICHA)) throw new Error('Ese listado de deserción es de otra ficha. Este sitio es de la ' + FICHA + '.');
-      excl = Datos.parsearDesercion(await aD.text());
-      if (!excl.documentos.size) throw new Error('No encontré aprendices en el listado de deserción (Ficha_' + FICHA + '_desercion.md).');
-      guardarExclusiones(excl);
-    } else excl = exclusionesGuardadas();
-    if (!excl) avisos.push('Sin listado de deserción: se incluyen todos los aprendices «EN FORMACION». Cargue Ficha_' + FICHA + '_desercion.md.');
+    const antes = new Set(E.f.aprendices.map(a => Datos.claveNombre(a.nombre)));
+    let deArchivos = Datos.vacio();
+    for (const arch of archivosD) {
+      if (/Ficha_\d+/i.test(arch.name) && !arch.name.includes(FICHA)) throw new Error('«' + arch.name + '» es de otra ficha. Este sitio es de la ' + FICHA + '.');
+      const lista = Datos.parsearDesercion(await arch.text());
+      if (!lista.documentos.size) throw new Error('No encontré aprendices en «' + arch.name + '». Debe ser una tabla con número y nombre de cada aprendiz, como Ficha_' + FICHA + '_desercion.md.');
+      deArchivos = Datos.unirDesercion(deArchivos, lista);
+    }
+    const legacy = leerLegacy();
+    decir('Consultando el listado de deserción en la hoja de Google…', 'info');
+    const excl = await exclusionesDeLaHoja(clave, legacy ? Datos.unirDesercion(deArchivos, legacy) : deArchivos);
+    if (legacy) borrarLegacy();
+    // Subir reportes completos sin listado devolvería a quienes ya se habían retirado: se pide confirmar con un segundo clic
+    if (!excl.documentos.size && !excl.nombres.size && (aZ || aS) && !E.sinLista) {
+      E.sinLista = true;
+      decir('La hoja de Google no tiene ningún listado de deserción de esta ficha: los aprendices retirados volverían a aparecer. Agregue el archivo de deserción, o pulse «Procesar y Actualizar» otra vez si esta ficha no tiene deserciones.', 'mal');
+      $('btnProcesar').disabled = false; return;
+    }
 
     let sofia = null, zajuna = null, porDoc = null, nombres = {};
     if (aS) {
@@ -374,13 +466,25 @@ async function procesarCarga() {
       sofia: sofia || Datos.quitarExcluidos(previo.sofia, excl) || null,
       actualizado: Object.assign({}, previo.actualizado, zajuna ? { zajuna: ahora } : {}, sofia ? { sofia: ahora } : {})
     };
-    decir('Guardando en la hoja de Google…', 'info');
-    const resp = await fetch(CONFIG.SCRIPT_URL, { method: 'POST', body: JSON.stringify({ clave, ficha: FICHA, zajuna: zajuna || (excl ? nuevo.zajuna : null), sofia: sofia || (excl ? nuevo.sofia : null) }) });
-    const d = await resp.json();
-    if (d.estado !== 'ok') throw new Error('La hoja de Google rechazó la carga: ' + (d.mensaje || 'error desconocido'));
+    // De un reporte ya guardado solo se reenvía lo que la limpieza de deserciones realmente cambió
+    const cambiada = (vieja, limpia) => vieja && limpia && limpia.length !== vieja.length ? limpia : null;
+    const envioZ = zajuna || cambiada(previo.zajuna, nuevo.zajuna), envioS = sofia || cambiada(previo.sofia, nuevo.sofia);
+    if (envioZ || envioS) {
+      decir('Guardando en la hoja de Google…', 'info');
+      const resp = await fetch(CONFIG.SCRIPT_URL, { method: 'POST', body: JSON.stringify({ clave, ficha: FICHA, zajuna: envioZ, sofia: envioS, soloLimpieza: !zajuna && !sofia }) });
+      const d = await resp.json();
+      if (d.estado !== 'ok') throw new Error('La hoja de Google rechazó la carga: ' + (d.mensaje || 'error desconocido'));
+    }
     E.crudo = nuevo; guardarLocal(); recalcular(); pintar();
-    decir(`Listo: ${E.f.aprendices.length} aprendices activos. Guardado en la hoja de Google.` + (avisos.length ? '<br>• ' + avisos.map(esc).join('<br>• ') : ''), 'ok');
+    if (archivosD.length) {
+      const retirados = [...deArchivos.nombres].filter(n => antes.has(n)).length, otros = deArchivos.nombres.size - retirados;
+      avisos.unshift((retirados === 1 ? '1 aprendiz retirado' : retirados + ' aprendices retirados') + ' del seguimiento' + (otros ? '; ' + otros + (otros === 1 ? ' del listado no estaba' : ' del listado no estaban') + ' en el dashboard (ya estaba fuera o el nombre no coincide).' : '.'));
+      $('fDeser').value = ''; $('stDeser').textContent = ''; mostrarExcl();
+    }
+    avisos.push('Listado de deserción guardado en la hoja de Google: ' + excl.nombres.size + ' aprendices en total.');
+    decir(`Listo: ${E.f.aprendices.length} aprendices activos. Guardado en la hoja de Google.<br>• ` + avisos.map(esc).join('<br>• '), 'ok');
   } catch (e) { decir(esc(e.message), 'mal'); }
+  E.sinLista = false;
   $('btnProcesar').disabled = false;
 }
 
@@ -392,7 +496,7 @@ function pintar() {
   $('badgeApr').textContent = hayDatos() ? E.f.aprendices.length : '—';
   const a = E.f.actualizado || {}, ultima = [a.zajuna, a.sofia].filter(Boolean).sort().pop();
   $('corte').textContent = ultima ? new Date(ultima).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : 'sin datos';
-  pintarResumen(); pintarCalificar(); pintarCompetencias(); pintarFases(); pintarAprendices();
+  pintarResumen(); pintarCalificar(); pintarCompetencias(); pintarFases(); pintarAprendices(); pintarNovedades();
   if (modalActual) pintarModal();
   iconos();
 }
@@ -406,7 +510,7 @@ function verVista(v) {
 document.addEventListener('click', ev => {
   if (ev.target === $('modalOverlay')) return cerrar();
   if (ev.target === $('cargaOverlay')) return $('cargaOverlay').classList.remove('open');
-  const t = ev.target.closest('[data-view],[data-guia],[data-fase],[data-mtab],[data-copiar],[data-comp],[data-apr],[data-elegir],#modalClose,#modalBackBtn,#mobileMenuBtn,#btnActualizar,#cargaClose,#btnProcesar,#btnSincronizar');
+  const t = ev.target.closest('[data-view],[data-guia],[data-fase],[data-mtab],[data-copiar],[data-comp],[data-apr],[data-elegir],[data-fnov],#modalClose,#modalBackBtn,#mobileMenuBtn,#btnActualizar,#cargaClose,#btnProcesar,#btnSincronizar');
   if (!t) return;
   const d = t.dataset;
   if (t.id === 'modalClose') return cerrar();
@@ -417,6 +521,7 @@ document.addEventListener('click', ev => {
   if (t.id === 'btnProcesar') return procesarCarga();
   if (t.id === 'btnSincronizar') return sincronizar().then(ok => decir(ok ? 'Datos sincronizados con la hoja de Google.' : 'No se pudo conectar con la hoja de Google.', ok ? 'ok' : 'mal'));
   if (d.elegir) return $(d.elegir).click();
+  if (d.fnov) { filtroNov.tipo = d.fnov; pintarResumenNov(); pintarFilasNov(); return iconos(); }
   if (d.view) return verVista(d.view);
   if (d.guia) { E.guia = d.guia; pintarCalificar(); pintarCompetencias(); return iconos(); }
   if (d.copiar) {
@@ -436,7 +541,11 @@ document.addEventListener('click', ev => {
 document.addEventListener('input', ev => { if (ev.target.id === 'searchInput') pintarAprendices(); });
 document.addEventListener('change', ev => {
   const estado = ev.target.dataset.estado;
-  if (estado && ev.target.files[0]) $(estado).textContent = '✓ Archivo listo: ' + ev.target.files[0].name;
+  if (estado && ev.target.files[0]) {
+    const n = ev.target.files.length;
+    $(estado).textContent = n > 1 ? '✓ ' + n + ' archivos listos' : '✓ Archivo listo: ' + ev.target.files[0].name;
+    if (ev.target.id === 'fDeser') E.sinLista = false;
+  }
 });
 ['dragover', 'drop'].forEach(tipo => document.addEventListener(tipo, ev => {
   const caja = ev.target.closest && ev.target.closest('.upload-dropzone-box');
@@ -449,7 +558,24 @@ document.addEventListener('change', ev => {
 }));
 document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { cerrar(); $('cargaOverlay').classList.remove('open'); } });
 
+document.addEventListener('submit', async ev => {
+  if (ev.target.id !== 'formNov') return;
+  ev.preventDefault();
+  claveNov = $('claveNov').value;
+  const aviso = $('avisoNov'); aviso.style.color = 'var(--text-muted)'; aviso.textContent = 'Verificando…';
+  try { await llamarNovedades([]); pintarNovedades(); }
+  catch (e) { claveNov = ''; aviso.style.color = 'var(--bad)'; aviso.textContent = e.message; }
+});
+document.addEventListener('change', ev => {
+  const fila = ev.target.closest && ev.target.closest('tr[data-nom]');
+  if (fila && ev.target.closest('#cuerpoNov')) guardarNovedad(fila);
+});
+document.addEventListener('input', ev => {
+  if (ev.target.id !== 'buscarNov') return;
+  filtroNov.q = ev.target.value; pintarFilasNov(); iconos();
+});
+
 document.title = `Seguimiento GDAI ${FICHA} — Dashboard`;
 document.querySelectorAll('[data-ficha]').forEach(el => { el.textContent = FICHA; });
 $('hubLink').href = CONFIG.HUB_URL;
-leerLocal(); recalcular(); pintar(); sincronizar();
+leerLocal(); recalcular(); mostrarExcl(); pintar(); sincronizar();

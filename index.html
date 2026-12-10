@@ -40,6 +40,7 @@
       <button class="nav-button" data-view="fases"><i data-lucide="git-branch" class="nav-icon"></i><span>Resultados por Fase</span><span class="nav-badge" id="badgeFases"></span></button>
       <button class="nav-button" data-view="calificar"><i data-lucide="clipboard-check" class="nav-icon"></i><span>Por Calificar</span><span class="nav-badge" id="badgeCal">—</span></button>
       <button class="nav-button" data-view="aprendices"><i data-lucide="users" class="nav-icon"></i><span>Aprendices Activos</span><span class="nav-badge" id="badgeApr">—</span></button>
+      <button class="nav-button" data-view="novedades"><i data-lucide="flag" class="nav-icon"></i><span>Novedades</span><span class="nav-badge" id="badgeNov">🔒</span></button>
     </nav>
 
     <div class="sidebar-footer">
@@ -115,6 +116,16 @@
       <div id="listaCal"></div>
     </section>
 
+    <section class="view-section" id="view-novedades">
+      <div class="section-header-row" style="margin-bottom:24px;">
+        <div>
+          <h2 class="section-title"><i data-lucide="flag"></i> Novedades de aprendices</h2>
+          <p style="font-size:13.5px; color:var(--text-muted); margin-top:4px;">Solo para el instructor. Se guardan en una pestaña privada de la hoja de Google; los aprendices no las ven.</p>
+        </div>
+      </div>
+      <div id="contNov"></div>
+    </section>
+
     <section class="view-section" id="view-aprendices">
       <div class="roster-controls">
         <div>
@@ -180,8 +191,8 @@
       </div>
       <div class="upload-dropzone-box" style="margin-top:14px;">
         <div class="dropzone-icon"><i data-lucide="user-x"></i></div>
-        <div style="flex:1;"><div class="dropzone-title">3. Listado de deserción (.md) · opcional si ya lo cargó</div><div class="dropzone-sub" id="stDeser">Se guarda solo en este navegador</div></div>
-        <input type="file" id="fDeser" data-estado="stDeser" accept=".md,.txt" style="display:none;">
+        <div style="flex:1;"><div class="dropzone-title">3. Reportar deserciones (.md) · uno o varios archivos</div><div class="dropzone-sub" id="stDeser"></div></div>
+        <input type="file" id="fDeser" data-estado="stDeser" accept=".md,.txt" multiple style="display:none;">
         <button class="btn-dropzone-select" data-elegir="fDeser">Seleccionar</button>
       </div>
       <label class="campo-clave">CLAVE DE ADMINISTRADOR (la del Apps Script)

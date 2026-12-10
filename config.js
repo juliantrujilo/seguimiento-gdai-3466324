@@ -2,6 +2,6 @@
 const CONFIG = {
   FICHA: '3466324',
   // Aplicación web de Apps Script (la misma hoja de Google sirve a las dos fichas)
-  SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbx8WoWJC1aDg9MRGwjNh8tPFLgUTOKravexVsi1CHUp1q2dttvJiNEYjBKtjz3SdAowaQ/exec',
+  SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbx7g2RnfpqQvUZbWTSEcVt6PxR1Cu902bp9BCZw4jZhAqY2O655UPKgeFxW2hxu6ZNKtw/exec',
   HUB_URL: 'https://juliantrujilo.github.io/materiales-gdai-ga5/explorar.html'
 };

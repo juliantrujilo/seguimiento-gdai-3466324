@@ -26,6 +26,10 @@ const Datos = (() => {
     return { documentos, nombres };
   }
   function vacio() { return { documentos: new Set(), nombres: new Set() }; }
+  // Suma varios listados de deserción (los nuevos no reemplazan a los anteriores)
+  function unirDesercion(a, b) {
+    return { documentos: new Set([...a.documentos, ...b.documentos]), nombres: new Set([...a.nombres, ...b.nombres]) };
+  }
   const estaExcluido = (excl, doc, nombre) => !!excl && ((doc && excl.documentos.has(doc)) || excl.nombres.has(claveNombre(nombre)));
   // Para matrices ya limpias (solo nombres): quita a los excluidos por nombre
   function quitarExcluidos(matriz, excl) {
@@ -262,7 +266,7 @@ const Datos = (() => {
     return c;
   }
 
-  return { CAT, norm, partes, parsearDesercion, vacio, quitarExcluidos, limpiarSofia, limpiarZajuna, armarFicha, guiasDe, evidencias, raps,
+  return { CAT, norm, partes, parsearDesercion, unirDesercion, claveNombre, vacio, quitarExcluidos, limpiarSofia, limpiarZajuna, armarFicha, guiasDe, evidencias, raps,
     evidenciasDeRap, estadoRap, nombreEvidencia, avanceAprendiz, avanceGrupo, conteoEvidencia, pct };
 })();
 if (typeof module !== 'undefined') module.exports = Datos;
